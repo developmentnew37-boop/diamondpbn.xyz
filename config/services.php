@@ -38,6 +38,7 @@ return [
     'pbn' => [
         'api_timeout_seconds' => (int) env('PBN_API_TIMEOUT_SECONDS', 30),
         'delete_timeout_seconds' => (int) env('PBN_DELETE_TIMEOUT_SECONDS', 900),
+        'webhook_secret_rotation_hours' => (int) env('PBN_WEBHOOK_SECRET_ROTATION_HOURS', 8),
         'link_delay_seconds' => (int) env('PBN_LINK_DELAY_SECONDS', 5),
         /** Default scheme when api_url has no http/https prefix (use http for sites without SSL). */
         'default_api_scheme' => env('PBN_DEFAULT_API_SCHEME', 'http'),

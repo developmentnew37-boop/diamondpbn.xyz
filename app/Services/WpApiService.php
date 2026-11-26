@@ -232,6 +232,21 @@ class WpApiService
     }
 
     /**
+     * Health check that also tells the site it was registered (webhook flow).
+     *
+     * @return array{ok: bool, error: string|null}
+     */
+    public function pingRegistered(string $apiUrl, string $apiKey): array
+    {
+        $result = $this->fetchStatusFromUrl($apiUrl, $apiKey, ['registered' => '1']);
+
+        return [
+            'ok' => $result['ok'],
+            'error' => $result['error'],
+        ];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toggleInspect(WpSite $site, bool $blockInspect): array
@@ -252,9 +267,10 @@ class WpApiService
     }
 
     /**
+     * @param  array<string, string>  $query
      * @return array{ok: bool, error: string|null, block_inspect: bool|null, block_inspect_field: bool, show_hidden_links: bool|null, http_status: int|null}
      */
-    private function fetchStatusFromUrl(string $apiUrl, string $apiKey): array
+    private function fetchStatusFromUrl(string $apiUrl, string $apiKey, array $query = []): array
     {
         $headers = ['Accept' => 'application/json'];
         if ($apiKey !== '') {
@@ -268,6 +284,9 @@ class WpApiService
             $this->assertSafeApiUrl($apiBase);
             $base = rtrim($apiBase, '/');
             $url = str_ends_with($base, '/status') ? $base : $base.'/status';
+            if ($query !== []) {
+                $url .= (str_contains($url, '?') ? '&' : '?').http_build_query($query);
+            }
 
             try {
                 $response = $this->http()->withHeaders($headers)->get($url);

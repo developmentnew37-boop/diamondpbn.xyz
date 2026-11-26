@@ -373,9 +373,20 @@ class PbnApiService
     }
 
     /**
+     * Health check that also tells the site it was registered (webhook flow).
+     *
      * @return array{ok: bool, error: string|null}
      */
-    private function pingSite(string $apiUrl, string $apiKey): array
+    public function pingRegistered(string $apiUrl, string $apiKey): array
+    {
+        return $this->pingSite($apiUrl, $apiKey, ['registered' => '1']);
+    }
+
+    /**
+     * @param  array<string, string>  $query
+     * @return array{ok: bool, error: string|null}
+     */
+    private function pingSite(string $apiUrl, string $apiKey, array $query = []): array
     {
         $headers = [
             'Accept' => 'application/json',
@@ -391,6 +402,9 @@ class PbnApiService
             $this->assertSafeApiUrl($apiBase);
             $base = rtrim($apiBase, '/');
             $url = str_ends_with($base, '/status') ? $base : $base.'/status';
+            if ($query !== []) {
+                $url .= (str_contains($url, '?') ? '&' : '?').http_build_query($query);
+            }
 
             try {
                 $response = $this->http()->withHeaders($headers)->get($url);

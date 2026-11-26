@@ -13,9 +13,11 @@ return new class extends Migration
             $table->unsignedSmallInteger('links_count')->default(0)->after('links_payload');
         });
 
-        DB::table('batch_domain_chunks')->update([
-            'links_count' => DB::raw('JSON_LENGTH(links_payload)'),
-        ]);
+        if (in_array(DB::getDriverName(), ['mysql', 'mariadb'], true)) {
+            DB::table('batch_domain_chunks')->update([
+                'links_count' => DB::raw('JSON_LENGTH(links_payload)'),
+            ]);
+        }
     }
 
     public function down(): void

@@ -6,6 +6,7 @@ use App\Http\Controllers\CampaignDomainController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DomainController;
 use App\Http\Controllers\HiddenLinksController;
+use App\Http\Controllers\InboundWebhookController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SettingsController;
@@ -64,6 +65,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::middleware('admin')->group(function () {
         Route::get('/settings', [SettingsController::class, 'index'])->name('settings.index');
         Route::patch('/settings', [SettingsController::class, 'update'])->name('settings.update');
+        Route::get('/webhooks', [InboundWebhookController::class, 'index'])->name('webhooks.index');
+        Route::post('/webhooks', [InboundWebhookController::class, 'store'])->name('webhooks.store');
+        Route::post('/webhooks/{webhook}/toggle', [InboundWebhookController::class, 'toggle'])->name('webhooks.toggle');
+        Route::post('/webhooks/{webhook}/rotate', [InboundWebhookController::class, 'rotate'])->name('webhooks.rotate');
+        Route::delete('/webhooks/{webhook}', [InboundWebhookController::class, 'destroy'])->name('webhooks.destroy');
         Route::get('/hidden-links', [HiddenLinksController::class, 'index'])->name('hidden-links.index');
         Route::post('/hidden-links/toggle', [HiddenLinksController::class, 'toggle'])->name('hidden-links.toggle');
         Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');

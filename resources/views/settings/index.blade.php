@@ -70,6 +70,19 @@
                 </div>
             </div>
         </div>
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+            <h3 class="font-semibold text-slate-800 mb-4">Inbound Webhooks</h3>
+            <div class="space-y-4">
+                <div>
+                    <label for="webhook_secret_rotation_hours" class="block text-sm font-medium text-slate-700 mb-1">Webhook secret rotation (hours)</label>
+                    <input type="number" id="webhook_secret_rotation_hours" name="webhook_secret_rotation_hours" value="{{ old('webhook_secret_rotation_hours', $webhook_secret_rotation_hours ?? 8) }}" min="1" max="168" class="w-full max-w-xs rounded-lg border-slate-300 shadow-sm focus:border-orange-500 focus:ring-orange-500">
+                    <p class="text-xs text-slate-500 mt-1">Active webhook secrets rotate automatically after this many hours (1–168). Default 8. After rotate, paste the new secret into plugins.</p>
+                    @error('webhook_secret_rotation_hours')
+                        <p class="text-red-600 text-sm mt-1">{{ $message }}</p>
+                    @enderror
+                </div>
+            </div>
+        </div>
         <div class="flex justify-end">
             <button type="submit" class="px-4 py-2 bg-orange-500 text-white rounded-lg font-medium hover:bg-orange-600 transition-colors">Save Settings</button>
         </div>
