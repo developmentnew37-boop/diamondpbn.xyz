@@ -265,26 +265,185 @@
         </div>
     </div>
 
-    <div class="mt-8 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="px-4 sm:px-6 py-4 border-b border-slate-200">
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                    <h3 class="text-lg font-semibold text-slate-800">All Links ({{ number_format($links->total()) }})</h3>
-                    <p class="text-sm text-slate-500 mt-0.5">URL and keyword pairs in this batch</p>
-                </div>
-                <form method="GET" action="{{ route('wp-batches.show', $wpBatch) }}" class="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
-                    <input type="text" name="links_search" value="{{ request('links_search') }}" placeholder="Search URL or keyword..." class="w-full sm:w-64 rounded-lg border-slate-300 shadow-sm focus:border-sky-500 focus:ring-sky-500 text-sm">
-                    <button type="submit" class="px-3 py-2 text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">Search</button>
-                    @if(request('links_search'))
-                        <a href="{{ route('wp-batches.show', $wpBatch) }}" class="text-sm text-slate-500 hover:text-slate-700 whitespace-nowrap">Clear</a>
+    @if(!empty($latestLinkDeleteRun))
+        @php
+            $deleteRun = $latestLinkDeleteRun;
+            $deleteCompleted = max(0, (int) $deleteRun->sites_total - (int) $deleteRun->sites_failed);
+            $canRetryFailedDelete = auth()->user()->isSuperAdmin()
+                && $deleteRun->status !== 'processing'
+                && $deleteRun->hasRetriableSites();
+            $retryBlockedNoUrls = auth()->user()->isSuperAdmin()
+                && (int) $deleteRun->sites_failed > 0
+                && ! $deleteRun->hasRetriableSites()
+                && $deleteRun->status !== 'processing';
+        @endphp
+        <div class="mt-8 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="px-4 sm:px-6 py-4 border-b border-slate-200">
+                <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <div>
+                        <h3 class="text-lg font-semibold text-slate-800">Latest bulk link delete report</h3>
+                        <p class="text-sm text-slate-500 mt-0.5">
+                            Status: <span class="font-medium text-slate-700">{{ ucfirst($deleteRun->status) }}</span>
+                            · Links requested: {{ number_format($deleteRun->links_requested) }}
+                            · Sites total: {{ number_format($deleteRun->sites_total) }}
+                            · Completed: {{ number_format($deleteCompleted) }}
+                            · Failed: {{ number_format($deleteRun->sites_failed) }}
+                            @if($deleteRun->completed_at)
+                                · Finished {{ $deleteRun->completed_at->diffForHumans() }}
+                            @endif
+                        </p>
+                        @if($deleteRun->status === 'processing')
+                            <p class="text-sm text-amber-700 mt-2">Retrying / deleting on remote sites… Refresh shortly for updated statuses.</p>
+                        @elseif($retryBlockedNoUrls)
+                            <p class="text-sm text-slate-500 mt-2">Failed sites on this older report have no stored URLs. Re-run bulk delete to enable retry.</p>
+                        @endif
+                    </div>
+                    @if($canRetryFailedDelete)
+                        <form
+                            method="POST"
+                            action="{{ route('wp-batches.link-delete-runs.retry-failed', [$wpBatch, $deleteRun]) }}"
+                            onsubmit="return confirm('Retry remote delete on failed sites only? Dashboard links stay removed.');"
+                        >
+                            @csrf
+                            <button type="submit" class="px-3 py-2 text-sm font-medium rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100">
+                                Retry failed sites
+                            </button>
+                        </form>
                     @endif
-                </form>
+                </div>
+            </div>
+            <div class="overflow-x-auto max-h-72 overflow-y-auto">
+                <table class="min-w-full divide-y divide-slate-200">
+                    <thead class="bg-slate-50 sticky top-0">
+                        <tr>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase">Site ID</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase">API URL</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase">Status</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase">URLs</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase">Deleted</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase">Message</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200">
+                        @forelse($deleteRun->sites as $siteRow)
+                            <tr class="hover:bg-slate-50/50">
+                                <td class="px-4 py-3 text-sm text-slate-700">{{ $siteRow->wp_site_id ?? '—' }}</td>
+                                <td class="px-4 py-3 text-sm text-slate-600 break-all max-w-md">{{ $siteRow->api_url ?? '—' }}</td>
+                                <td class="px-4 py-3 text-sm">
+                                    @if($siteRow->status === 'ok')
+                                        <span class="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">OK</span>
+                                    @elseif($siteRow->status === 'fail')
+                                        <span class="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-700">Failed</span>
+                                    @else
+                                        <span class="px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">{{ ucfirst($siteRow->status) }}</span>
+                                    @endif
+                                </td>
+                                <td class="px-4 py-3 text-sm text-slate-700">{{ $siteRow->urls_count }}</td>
+                                <td class="px-4 py-3 text-sm text-slate-700">{{ $siteRow->deleted_count ?? 0 }}</td>
+                                <td class="px-4 py-3 text-sm text-slate-500 break-all max-w-lg">{{ $siteRow->message ?? '—' }}</td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="6" class="px-4 py-8 text-center text-slate-500">
+                                    @if(in_array($deleteRun->status, ['pending', 'processing'], true))
+                                        Bulk delete is still running. Refresh shortly for site-wise results.
+                                    @else
+                                        No site results recorded for this run.
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    @endif
+
+    <div
+        class="mt-8 bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+        x-data="{
+            selected: {},
+            batchLinkCount: {{ (int) ($wpBatch->total_links ?? $wpBatch->wpLinks()->count()) }},
+            toggleAll(checked, ids) {
+                ids.forEach((id) => { this.selected[id] = checked; });
+            },
+            get selectedIds() {
+                return Object.keys(this.selected).filter((id) => this.selected[id]).map((id) => Number(id));
+            },
+            get selectedCount() {
+                return this.selectedIds.length;
+            },
+            get deletesEntireBatch() {
+                return this.batchLinkCount > 0 && this.selectedCount === this.batchLinkCount;
+            }
+        }"
+    >
+        <div class="px-4 sm:px-6 py-4 border-b border-slate-200">
+            <div class="flex flex-col gap-3">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                        <h3 class="text-lg font-semibold text-slate-800">All Links ({{ number_format($links->total()) }})</h3>
+                        <p class="text-sm text-slate-500 mt-0.5">URL and keyword pairs in this batch</p>
+                    </div>
+                    <form method="GET" action="{{ route('wp-batches.show', $wpBatch) }}" class="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
+                        <input type="text" name="links_search" value="{{ request('links_search') }}" placeholder="Search URL or keyword..." class="w-full sm:w-64 rounded-lg border-slate-300 shadow-sm focus:border-sky-500 focus:ring-sky-500 text-sm">
+                        <button type="submit" class="px-3 py-2 text-sm font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50">Search</button>
+                        @if(request('links_search'))
+                            <a href="{{ route('wp-batches.show', $wpBatch) }}" class="text-sm text-slate-500 hover:text-slate-700 whitespace-nowrap">Clear</a>
+                        @endif
+                    </form>
+                </div>
+                @if(auth()->user()->isSuperAdmin() && $links->count() > 0)
+                    <div class="flex flex-wrap items-center gap-3">
+                        <span class="text-sm text-slate-600" x-text="selectedCount + ' selected'"></span>
+                        <form
+                            method="POST"
+                            action="{{ route('wp-batches.links.bulk-destroy', $wpBatch) }}"
+                            class="inline"
+                            @submit.prevent="
+                                if (selectedCount < 1) { alert('Select at least one link.'); return; }
+                                const msg = deletesEntireBatch
+                                    ? ('Delete all ' + selectedCount + ' link(s) from this batch and remove them from remote sites?\n\nWarning: the empty WP batch will also be deleted.')
+                                    : ('Delete ' + selectedCount + ' selected link(s) from this batch and remove them from remote sites?');
+                                if (!confirm(msg)) return;
+                                const form = $event.target;
+                                form.querySelectorAll('input[name=\'link_ids[]\']').forEach(n => n.remove());
+                                selectedIds.forEach((id) => {
+                                    const input = document.createElement('input');
+                                    input.type = 'hidden';
+                                    input.name = 'link_ids[]';
+                                    input.value = id;
+                                    form.appendChild(input);
+                                });
+                                form.submit();
+                            "
+                        >
+                            @csrf
+                            <button
+                                type="submit"
+                                class="px-3 py-2 text-sm font-medium rounded-lg bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+                                :disabled="selectedCount < 1"
+                            >
+                                Delete selected
+                            </button>
+                        </form>
+                    </div>
+                @endif
             </div>
         </div>
         <div class="overflow-x-auto max-h-96 overflow-y-auto">
             <table class="min-w-full divide-y divide-slate-200">
                 <thead class="bg-slate-50 sticky top-0">
                     <tr>
+                        @if(auth()->user()->isSuperAdmin())
+                            <th class="px-4 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider w-10">
+                                <input
+                                    type="checkbox"
+                                    class="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                                    @change="toggleAll($event.target.checked, @js($links->pluck('id')->values()))"
+                                >
+                            </th>
+                        @endif
                         <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider w-12">#</th>
                         <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">URL</th>
                         <th class="px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Keyword</th>
@@ -294,12 +453,22 @@
                 <tbody class="divide-y divide-slate-200">
                     @forelse($links as $i => $link)
                         <tr class="hover:bg-slate-50/50 transition-colors">
+                            @if(auth()->user()->isSuperAdmin())
+                                <td class="px-4 py-3">
+                                    <input
+                                        type="checkbox"
+                                        class="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                                        :checked="!!selected[{{ $link->id }}]"
+                                        @change="selected[{{ $link->id }}] = $event.target.checked"
+                                    >
+                                </td>
+                            @endif
                             <td class="px-6 py-3 text-sm text-slate-500">{{ ($links->firstItem() ?? 1) + $i }}</td>
                             <td class="px-6 py-3 text-sm text-slate-800 break-all max-w-xs">{{ $link->url }}</td>
                             <td class="px-6 py-3 text-sm text-slate-700">{{ $link->keyword }}</td>
                             <td class="px-6 py-3 text-right">
                                 @if(auth()->user()->isSuperAdmin())
-                                <form method="POST" action="{{ route('wp-batches.links.destroy', [$wpBatch, $link]) }}" class="inline" onsubmit="return confirm('Delete this link from the batch and remove it from all remote sites?');">
+                                <form method="POST" action="{{ route('wp-batches.links.destroy', [$wpBatch, $link]) }}" class="inline" onsubmit="return confirm({{ ((int) $wpBatch->total_links) === 1 ? json_encode('Delete this last link from the batch and remove it from all remote sites?\n\nWarning: the empty WP batch will also be deleted.') : json_encode('Delete this link from the batch and remove it from all remote sites?') }});">
                                     @csrf
                                     @method('DELETE')
                                     <button type="submit" title="Delete" class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600 transition-colors">
@@ -311,7 +480,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="4" class="px-6 py-12 text-center text-slate-500">No links in this batch.</td>
+                            <td colspan="{{ auth()->user()->isSuperAdmin() ? 5 : 4 }}" class="px-6 py-12 text-center text-slate-500">No links in this batch.</td>
                         </tr>
                     @endforelse
                 </tbody>

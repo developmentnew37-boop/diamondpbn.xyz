@@ -6,8 +6,11 @@ use App\Jobs\DeleteWpBatchJob;
 use App\Jobs\DeleteWpBatchSiteJob;
 use App\Jobs\PublishWpBatchChunkJob;
 use App\Jobs\RemoveLinkFromWpBatchJob;
+use App\Jobs\RemoveLinksFromWpBatchBulkJob;
 use App\Jobs\RetryFailedWpBatchChunksJob;
+use App\Jobs\RetryWpBatchLinkDeleteSitesJob;
 use App\Models\WpBatch;
+use App\Models\WpBatchLinkDeleteRun;
 use App\Models\WpBatchSiteChunk;
 use App\Models\WpLink;
 use App\Models\WpSite;
@@ -22,8 +25,10 @@ use App\Support\UnicodeUrl;
 use App\Support\Workspace;
 use App\Support\WpBatchDeletionTracker;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class WpBatchController extends Controller
 {
@@ -208,6 +213,12 @@ class WpBatchController extends Controller
             }
         }
 
+        $latestLinkDeleteRun = WpBatchLinkDeleteRun::query()
+            ->where('wp_batch_id', $wpBatch->id)
+            ->with(['sites' => fn ($q) => $q->orderBy('id')])
+            ->latest('id')
+            ->first();
+
         return view('wp-batches.show', compact(
             'wpBatch',
             'siteStats',
@@ -216,7 +227,8 @@ class WpBatchController extends Controller
             'hasPendingChunks',
             'problemSiteCount',
             'isRetrying',
-            'publishingCount'
+            'publishingCount',
+            'latestLinkDeleteRun'
         ));
     }
 
@@ -538,9 +550,110 @@ class WpBatchController extends Controller
             return back()->with('error', 'Link not found in batch.');
         }
 
+        $isLastLink = $wpBatch->wpLinks()->count() === 1;
+
         RemoveLinkFromWpBatchJob::dispatch($wpBatch, $wpLink);
 
-        return back()->with('success', 'Link removal queued. The link will be deleted from all remote sites first, then removed from this batch. Run the queue worker (queue: remove_link_from_wp_batch).');
+        Log::channel('wp_link_delete')->info('RemoveLinkFromWpBatchJob: dispatched', [
+            'wp_batch_id' => $wpBatch->id,
+            'wp_link_id' => $wpLink->id,
+            'url' => (string) $wpLink->url,
+            'queue' => RemoveLinkFromWpBatchJob::QUEUE,
+            'will_delete_empty_batch' => $isLastLink,
+        ]);
+
+        if ($isLastLink) {
+            return redirect()
+                ->route('wp-batches.index')
+                ->with('success', 'Last link removal queued. After cleanup, the empty WP batch will also be deleted. Ensure the queue worker is running (queue: remove_link_from_wp_batch).');
+        }
+
+        return back()->with('success', 'Link removal queued. It will be removed from this batch first, then cleaned up on remote sites. Ensure the queue worker is running (queue: remove_link_from_wp_batch).');
+    }
+
+    public function destroyLinksBulk(Request $request, WpBatch $wpBatch)
+    {
+        Workspace::assertCanManageRun($wpBatch->user_id);
+
+        $validated = $request->validate([
+            'link_ids' => ['required', 'array', 'min:1', 'max:'.RemoveLinksFromWpBatchBulkJob::MAX_LINKS],
+            'link_ids.*' => ['integer'],
+        ]);
+
+        $linkIds = array_values(array_unique(array_map('intval', $validated['link_ids'])));
+        $ownedCount = WpLink::query()
+            ->where('wp_batch_id', $wpBatch->id)
+            ->whereIn('id', $linkIds)
+            ->count();
+
+        if ($ownedCount !== count($linkIds)) {
+            throw ValidationException::withMessages([
+                'link_ids' => 'One or more selected links do not belong to this batch.',
+            ]);
+        }
+
+        $runUuid = (string) Str::uuid();
+        WpBatchLinkDeleteRun::create([
+            'wp_batch_id' => $wpBatch->id,
+            'run_uuid' => $runUuid,
+            'status' => WpBatchLinkDeleteRun::STATUS_PENDING,
+            'links_requested' => count($linkIds),
+            'link_ids' => $linkIds,
+            'started_at' => now(),
+        ]);
+
+        $deletesEntireBatch = count($linkIds) === (int) $wpBatch->wpLinks()->count();
+
+        RemoveLinksFromWpBatchBulkJob::dispatch($wpBatch, $linkIds, $runUuid);
+
+        Log::channel('wp_link_delete')->info('RemoveLinksFromWpBatchBulkJob: dispatched', [
+            'wp_batch_id' => $wpBatch->id,
+            'run_uuid' => $runUuid,
+            'link_ids_count' => count($linkIds),
+            'queue' => RemoveLinksFromWpBatchBulkJob::QUEUE,
+            'will_delete_empty_batch' => $deletesEntireBatch,
+        ]);
+
+        if ($deletesEntireBatch) {
+            return redirect()
+                ->route('wp-batches.index')
+                ->with('success', 'All '.count($linkIds).' link(s) queued for removal. After cleanup, the empty WP batch will also be deleted. Ensure the queue worker is running (queue: remove_link_from_wp_batch).');
+        }
+
+        return back()->with('success', 'Bulk link removal queued ('.count($linkIds).' link(s)). Local cleanup runs first, then remote sites. Refresh to see the site-wise report.');
+    }
+
+    public function retryFailedLinkDeleteSites(WpBatch $wpBatch, WpBatchLinkDeleteRun $run)
+    {
+        Workspace::assertCanManageRun($wpBatch->user_id);
+
+        if ((int) $run->wp_batch_id !== (int) $wpBatch->id) {
+            abort(404);
+        }
+
+        if ($run->status === WpBatchLinkDeleteRun::STATUS_PROCESSING) {
+            return back()->with('info', 'A delete/retry job is already processing for this report. Refresh shortly.');
+        }
+
+        if (! $run->hasRetriableSites()) {
+            return back()->with('info', 'No failed sites with stored URLs to retry. Re-run bulk delete if this report is from an older run.');
+        }
+
+        $run->update([
+            'status' => WpBatchLinkDeleteRun::STATUS_PROCESSING,
+            'completed_at' => null,
+        ]);
+
+        RetryWpBatchLinkDeleteSitesJob::dispatch($run->id);
+
+        Log::channel('wp_link_delete')->info('RetryWpBatchLinkDeleteSitesJob: dispatched', [
+            'wp_batch_id' => $wpBatch->id,
+            'run_id' => $run->id,
+            'run_uuid' => $run->run_uuid,
+            'queue' => RetryWpBatchLinkDeleteSitesJob::QUEUE,
+        ]);
+
+        return back()->with('success', 'Retry queued for failed sites (remote cleanup only). Refresh to see updated statuses.');
     }
 
     public function replaceFailedLink(Request $request, WpBatch $wpBatch)

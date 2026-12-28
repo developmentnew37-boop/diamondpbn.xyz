@@ -82,7 +82,7 @@ class InboundDomainWebhookTest extends TestCase
 
         $response = $this->postJson('/api/webhooks/domains', [
             'domain' => 'bendcase.com',
-            'domain_type' => 'domain',
+            'domain_type' => 1,
             'api_key' => 'site-key-1',
         ], [
             'X-Webhook-Secret' => $secret,
@@ -90,6 +90,7 @@ class InboundDomainWebhookTest extends TestCase
 
         $response->assertCreated()
             ->assertJsonPath('data.domain', 'bendcase.com')
+            ->assertJsonPath('data.domain_type', '1')
             ->assertJsonPath('data.api_url', 'https://bendcase.com/api')
             ->assertJsonPath('data.status', 'active')
             ->assertJsonPath('data.registered', true);
@@ -123,7 +124,7 @@ class InboundDomainWebhookTest extends TestCase
 
         $response = $this->postJson('/api/webhooks/domains', [
             'domain' => 'bendcase.com',
-            'domain_type' => 'domain',
+            'domain_type' => 1,
             'api_key' => 'site-key-1',
         ], [
             'X-Webhook-Secret' => 'whsec_wrong',
@@ -175,11 +176,62 @@ class InboundDomainWebhookTest extends TestCase
 
         $result = app(InboundDomainWebhookService::class)->register($webhook, [
             'domain' => 'down.example',
-            'domain_type' => 'domain',
+            'domain_type' => 1,
             'api_key' => 'k',
         ]);
 
         $this->assertFalse($result['registered']);
         $this->assertSame('inactive', $result['status']);
+    }
+
+    public function test_second_webhook_call_updates_existing_without_duplicate(): void
+    {
+        $user = User::query()->create([
+            'name' => 'Admin',
+            'email' => 'admin5@example.com',
+            'password' => Hash::make('password'),
+            'role' => 'superadmin',
+            'email_verified_at' => now(),
+        ]);
+        [$webhook, $secret] = InboundWebhook::createWithSecret($user->id, 'Upsert hook');
+
+        Http::fake([
+            'https://bendcase.com/api/status*' => Http::response(['status' => true], 200),
+        ]);
+
+        $first = $this->postJson('/api/webhooks/domains', [
+            'domain' => 'bendcase.com',
+            'domain_type' => 1,
+            'api_key' => 'site-key-1',
+            'notes' => 'keep-me',
+        ], [
+            'X-Webhook-Secret' => $secret,
+        ]);
+
+        $first->assertCreated()
+            ->assertJsonPath('message', 'Site registered.')
+            ->assertJsonPath('data.created', true);
+
+        $second = $this->postJson('/api/webhooks/domains', [
+            'domain' => 'bendcase.com',
+            'domain_type' => '1',
+            'api_key' => 'site-key-2',
+        ], [
+            'X-Webhook-Secret' => $secret,
+        ]);
+
+        $second->assertOk()
+            ->assertJsonPath('message', 'Site already exists; updated.')
+            ->assertJsonPath('data.created', false)
+            ->assertJsonPath('data.registered', true);
+
+        $this->assertSame(1, Domain::query()->where('user_id', $user->id)->count());
+        $this->assertDatabaseHas('domains', [
+            'user_id' => $user->id,
+            'domain_normalized' => 'bendcase.com',
+            'api_key' => 'site-key-2',
+            'notes' => 'keep-me',
+            'status' => 'active',
+        ]);
     }
 }

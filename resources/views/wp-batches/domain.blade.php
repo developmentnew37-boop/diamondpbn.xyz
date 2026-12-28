@@ -132,7 +132,7 @@
                                     </button>
                                     @endif
                                     @if(auth()->user()->isSuperAdmin() && (($batchLinks ?? [])[$i] ?? null))
-                                <form method="POST" action="{{ route('wp-batches.links.destroy', [$wpBatch, ($batchLinks[$i])]) }}" class="inline" onsubmit="return confirm('Delete this link from the batch and remove it from all remote sites?');">
+                                <form method="POST" action="{{ route('wp-batches.links.destroy', [$wpBatch, ($batchLinks[$i])]) }}" class="inline" onsubmit="return confirm({{ (($batchLinks ?? collect())->count() === 1) ? json_encode('Delete this last link from the batch and remove it from all remote sites?\n\nWarning: the empty WP batch will also be deleted.') : json_encode('Delete this link from the batch and remove it from all remote sites?') }});">
                                     @csrf
                                     @method('DELETE')
                                     <button type="submit" title="Delete" class="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600 transition-colors">

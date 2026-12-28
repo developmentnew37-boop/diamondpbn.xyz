@@ -72,7 +72,6 @@ class WpApiService
         ];
         if ($key !== '') {
             $headers['Authorization'] = 'Bearer '.$key;
-            $headers['X-API-Key'] = $key;
         }
 
         return $headers;
@@ -120,11 +119,113 @@ class WpApiService
                 ->delete($endpoint);
 
             if ($response->failed()) {
-                throw new \RuntimeException('API Error '.$response->status().': '.$response->body());
+                throw new \RuntimeException('API Error '.$response->status().': '.$this->truncateResponseBody($response->body()));
             }
 
             return $response->json() ?? [];
         });
+    }
+
+    /**
+     * Delete multiple URLs on a site in one request.
+     * Body: { "urls": ["https://a.example/1", "https://b.example/2"] }
+     * Falls back to single-url deletes when the plugin rejects the bulk payload.
+     *
+     * @param  array<int, string>  $urls
+     * @return array{deleted_count: int, fallback: bool, response: array<string, mixed>}
+     */
+    public function deleteLinksByUrls(WpSite $site, array $urls): array
+    {
+        $normalized = [];
+        foreach ($urls as $url) {
+            $value = UnicodeUrl::normalize((string) $url);
+            if ($value !== '') {
+                $normalized[$value] = $value;
+            }
+        }
+        $normalized = array_values($normalized);
+
+        if ($normalized === []) {
+            return [
+                'deleted_count' => 0,
+                'fallback' => false,
+                'response' => ['status' => true, 'deleted_count' => 0, 'message' => 'No URLs to delete.'],
+            ];
+        }
+
+        if (count($normalized) === 1) {
+            $response = $this->deleteLinkByUrl($site, $normalized[0]);
+
+            return [
+                'deleted_count' => (int) ($response['deleted_count'] ?? 0),
+                'fallback' => false,
+                'response' => $response,
+            ];
+        }
+
+        try {
+            $response = $this->callWithApiUrlFallback($site->api_url, function (string $apiBase) use ($site, $normalized) {
+                $endpoint = rtrim($apiBase, '/').'/hidden-links/by-url';
+                $this->assertSafeApiUrl($apiBase);
+                $httpResponse = $this->http()
+                    ->withHeaders($this->authHeaders($site))
+                    ->acceptJson()
+                    ->withOptions([
+                        'allow_redirects' => ['max' => 5, 'strict' => true, 'protocols' => ['https', 'http']],
+                    ])
+                    ->withBody(UnicodeUrl::jsonBody(['urls' => $normalized]), 'application/json; charset=utf-8')
+                    ->delete($endpoint);
+
+                if ($httpResponse->failed()) {
+                    throw new \RuntimeException('API Error '.$httpResponse->status().': '.$this->truncateResponseBody($httpResponse->body()));
+                }
+
+                return $httpResponse->json() ?? [];
+            });
+
+            return [
+                'deleted_count' => (int) ($response['deleted_count'] ?? 0),
+                'fallback' => false,
+                'response' => $response,
+            ];
+        } catch (\Throwable $e) {
+            if (! $this->shouldFallbackBulkUrlDelete($e)) {
+                throw $e;
+            }
+
+            $deleted = 0;
+            $messages = [];
+            foreach ($normalized as $url) {
+                $single = $this->deleteLinkByUrl($site, $url);
+                $deleted += (int) ($single['deleted_count'] ?? 0);
+                if (! empty($single['message'])) {
+                    $messages[] = (string) $single['message'];
+                }
+            }
+
+            return [
+                'deleted_count' => $deleted,
+                'fallback' => true,
+                'response' => [
+                    'status' => true,
+                    'deleted_count' => $deleted,
+                    'message' => $messages !== [] ? implode(' | ', array_unique($messages)) : 'Deleted via single-url fallback.',
+                ],
+            ];
+        }
+    }
+
+    private function shouldFallbackBulkUrlDelete(\Throwable $e): bool
+    {
+        $message = strtolower($e->getMessage());
+
+        return str_contains($message, 'api error 400')
+            || str_contains($message, 'api error 422')
+            || str_contains($message, 'urls')
+            || str_contains($message, 'url field')
+            || str_contains($message, 'required')
+            || str_contains($message, 'invalid')
+            || str_contains($message, 'unsupported');
     }
 
     public function deleteLinksByBatchId(WpSite $site, int $batchId): array
@@ -150,7 +251,6 @@ class WpApiService
         ];
         if ($apiKey !== '') {
             $headers['Authorization'] = 'Bearer '.$apiKey;
-            $headers['X-API-Key'] = $apiKey;
         }
 
         $timeout = 60;
@@ -275,7 +375,6 @@ class WpApiService
         $headers = ['Accept' => 'application/json'];
         if ($apiKey !== '') {
             $headers['Authorization'] = 'Bearer '.$apiKey;
-            $headers['X-API-Key'] = $apiKey;
         }
 
         $candidates = ApiUrlHelper::candidateApiUrls($apiUrl);

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\WpBatchDeletionTracker;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -44,6 +45,11 @@ class WpBatch extends Model
     public function wpBatchSiteChunks(): HasMany
     {
         return $this->hasMany(WpBatchSiteChunk::class);
+    }
+
+    public function linkDeleteRuns(): HasMany
+    {
+        return $this->hasMany(WpBatchLinkDeleteRun::class);
     }
 
     public function wpSites(): BelongsToMany
@@ -133,5 +139,22 @@ class WpBatch extends Model
         $this->update($updates);
 
         return $this->fresh();
+    }
+
+    /**
+     * Delete this batch when it has no remaining links (e.g. after last link remove).
+     * Cascades chunks and link-delete runs via FK.
+     */
+    public function deleteIfEmpty(): bool
+    {
+        $batch = $this->fresh();
+        if (! $batch || $batch->wpLinks()->exists()) {
+            return false;
+        }
+
+        WpBatchDeletionTracker::forget($batch->id);
+        $batch->delete();
+
+        return true;
     }
 }

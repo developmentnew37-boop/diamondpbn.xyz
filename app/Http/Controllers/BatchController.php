@@ -551,7 +551,7 @@ class BatchController extends Controller
 
         RemoveLinkFromBatchJob::dispatch($batch, $link);
 
-        return back()->with('success', 'Link removal queued. The link will be deleted from all remote sites first, then removed from this batch. Run the queue worker (queue: remove_link_from_batch).');
+        return back()->with('success', 'Link removal queued. It will be removed from this batch first, then cleaned up on each remote site. Ensure the queue worker is running (queue: remove_link_from_batch).');
     }
 
     public function replaceFailedLink(Request $request, Batch $batch)

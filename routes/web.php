@@ -141,6 +141,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/wp-batches/{wpBatch}/domains/remove-problem', [WpBatchController::class, 'removeProblemDomains'])->name('wp-batches.domains.remove-problem');
         Route::delete('/wp-batches/{wpBatch}/domains/{wpSite}', [WpBatchController::class, 'destroyDomain'])->name('wp-batches.domains.destroy');
         Route::delete('/wp-batches/{wpBatch}/links/{wpLink}', [WpBatchController::class, 'destroyLink'])->name('wp-batches.links.destroy');
+        Route::post('/wp-batches/{wpBatch}/links/bulk-delete', [WpBatchController::class, 'destroyLinksBulk'])->name('wp-batches.links.bulk-destroy');
+        Route::post('/wp-batches/{wpBatch}/link-delete-runs/{run}/retry-failed', [WpBatchController::class, 'retryFailedLinkDeleteSites'])->name('wp-batches.link-delete-runs.retry-failed');
         Route::delete('/wp-batches/{wpBatch}', [WpBatchController::class, 'destroy'])->name('wp-batches.destroy');
 
         Route::post('/campaigns/{campaign}/domains/remove-problem', [CampaignController::class, 'removeProblemDomains'])->name('campaigns.domains.remove-problem');

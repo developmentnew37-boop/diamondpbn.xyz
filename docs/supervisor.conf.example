@@ -117,12 +117,31 @@ stopasgroup=true
 killasgroup=true
 
 ; ---------------------------------------------------------------------------
-; Remove single link from batch/campaign/WP batch (remote DELETE by URL, ~600s per job)
-; Jobs: RemoveLinkFromBatchJob, RemoveLinkFromCampaignJob, RemoveLinkFromWpBatchJob
+; Remove single link from PBN batch / campaign (remote DELETE by URL, ~600s per job)
+; Jobs: RemoveLinkFromBatchJob, RemoveLinkFromCampaignJob
 ; ---------------------------------------------------------------------------
+; Per-domain remove jobs after local cleanup — keep several workers for large batches.
 [program:hidden-links-remove-links]
+process_name=%(program_name)s_%(process_num)02d
+command=php /var/www/hidden-links-management/artisan queue:work database --queue=remove_link_from_batch,remove_link_from_campaign --sleep=3 --tries=1 --timeout=700 --max-time=0
+directory=/var/www/hidden-links-management
+user=www-data
+numprocs=8
+autostart=true
+autorestart=true
+stopwaitsecs=720
+redirect_stderr=true
+stdout_logfile=/var/www/hidden-links-management/storage/logs/worker-remove-links.log
+stopasgroup=true
+killasgroup=true
+
+; ---------------------------------------------------------------------------
+; Remove single link from WP batch (dedicated so PBN/campaign removes cannot block it)
+; Job: RemoveLinkFromWpBatchJob
+; ---------------------------------------------------------------------------
+[program:hidden-links-remove-wp-batch-links]
 process_name=%(program_name)s
-command=php /var/www/hidden-links-management/artisan queue:work database --queue=remove_link_from_batch,remove_link_from_campaign,remove_link_from_wp_batch --sleep=3 --tries=1 --timeout=700 --max-time=0
+command=php /var/www/hidden-links-management/artisan queue:work database --queue=remove_link_from_wp_batch --sleep=3 --tries=1 --timeout=700 --max-time=0
 directory=/var/www/hidden-links-management
 user=www-data
 numprocs=1
@@ -130,7 +149,7 @@ autostart=true
 autorestart=true
 stopwaitsecs=720
 redirect_stderr=true
-stdout_logfile=/var/www/hidden-links-management/storage/logs/worker-remove-links.log
+stdout_logfile=/var/www/hidden-links-management/storage/logs/worker-remove-wp-batch-links.log
 stopasgroup=true
 killasgroup=true
 

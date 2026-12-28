@@ -23,18 +23,26 @@ class InboundDomainWebhookController extends Controller
             ], 401);
         }
 
+        if ($request->has('domain_type') && is_string($request->input('domain_type'))) {
+            $request->merge([
+                'domain_type' => strtolower(trim((string) $request->input('domain_type'))),
+            ]);
+        }
+
         $validated = $request->validate([
             'domain' => ['required', 'string', 'max:255'],
-            'domain_type' => ['required', 'string', Rule::in(WebhookApiUrlBuilder::allowedTypes())],
+            'domain_type' => ['required', Rule::in([1, 2, 3, '1', '2', '3', 'wp_site'])],
             'api_key' => ['required', 'string', 'max:2048'],
             'notes' => ['nullable', 'string', 'max:5000'],
         ]);
+
+        $validated['domain_type'] = WebhookApiUrlBuilder::normalizeType($validated['domain_type']);
 
         $result = $service->register($webhook, $validated);
 
         return response()->json([
             'status' => true,
-            'message' => $result['created'] ? 'Domain registered.' : 'Domain updated.',
+            'message' => $result['created'] ? 'Site registered.' : 'Site already exists; updated.',
             'data' => $result,
         ], $result['created'] ? 201 : 200);
     }

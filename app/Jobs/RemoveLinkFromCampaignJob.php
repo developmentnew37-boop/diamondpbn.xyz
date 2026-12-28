@@ -3,10 +3,8 @@
 namespace App\Jobs;
 
 use App\Models\Campaign;
-use App\Models\CampaignDomain;
 use App\Models\CampaignDomainChunk;
 use App\Models\CampaignLink;
-use App\Services\PbnApiService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -17,8 +15,10 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * When an admin deletes a link from a campaign:
- * 1. Remove the link from ALL remote sites via DELETE /hidden-links/by-url (exact URL) per domain.
- * 2. Then remove that specific link from the campaign (chunk payloads, counts, and link record).
+ * 1. Remove the link from the campaign locally (chunk payloads, counts, link record).
+ * 2. Dispatch one RemoveLinkFromCampaignDomainJob per domain for remote DELETE by-url.
+ *
+ * Queue: remove_link_from_campaign
  */
 class RemoveLinkFromCampaignJob implements ShouldQueue, ShouldBeUnique
 {
@@ -26,9 +26,11 @@ class RemoveLinkFromCampaignJob implements ShouldQueue, ShouldBeUnique
 
     public const QUEUE = 'remove_link_from_campaign';
 
-    public int $timeout = 600;
+    public int $timeout = 300;
 
     public int $tries = 1;
+
+    public int $uniqueFor = 700;
 
     public function __construct(
         public Campaign $campaign,
@@ -39,40 +41,37 @@ class RemoveLinkFromCampaignJob implements ShouldQueue, ShouldBeUnique
 
     public function displayName(): string
     {
-        return 'Remove link from campaign (campaign ' . $this->campaign->id . ', link ' . $this->link->id . ')';
+        return 'Remove link from campaign (campaign '.$this->campaign->id.', link '.$this->link->id.')';
     }
 
     public function uniqueId(): string
     {
-        return 'remove-link-from-campaign-' . $this->campaign->id . '-' . $this->link->id;
+        return 'remove-link-from-campaign-'.$this->campaign->id.'-'.$this->link->id;
     }
 
-    public function handle(PbnApiService $api): void
+    public function handle(): void
     {
         $campaign = $this->campaign->fresh();
         $link = $this->link->fresh();
 
-        if (!$campaign || !$link || $link->campaign_id !== $campaign->id) {
+        if (! $campaign || ! $link || $link->campaign_id !== $campaign->id) {
             return;
         }
 
-        $linkUrl = $link->url;
+        $campaignId = $campaign->id;
+        $linkId = $link->id;
+        $linkUrl = (string) $link->url;
 
-        // Find all chunks that contain this link
-        $chunks = CampaignDomainChunk::where('campaign_id', $campaign->id)->get();
+        $chunks = CampaignDomainChunk::where('campaign_id', $campaignId)->get();
 
         $domainsToUpdate = [];
-
         foreach ($chunks as $chunk) {
             $linksPayload = $chunk->links_payload ?? [];
 
-            // Find if this link exists in this chunk
             foreach ($linksPayload as $index => $linkData) {
                 if (($linkData['url'] ?? '') === $linkUrl) {
-                    // Found the link in this chunk
-                    if (!isset($domainsToUpdate[$chunk->campaign_domain_id])) {
+                    if (! isset($domainsToUpdate[$chunk->campaign_domain_id])) {
                         $domainsToUpdate[$chunk->campaign_domain_id] = [
-                            'domain' => $chunk->campaignDomain,
                             'chunks' => [],
                         ];
                     }
@@ -81,42 +80,11 @@ class RemoveLinkFromCampaignJob implements ShouldQueue, ShouldBeUnique
                         'chunk' => $chunk,
                         'index' => $index,
                     ];
-                    break; // Link found in this chunk, move to next chunk
+                    break;
                 }
             }
         }
 
-        // Step 1: Remove link from ALL remote sites
-        foreach ($domainsToUpdate as $domainData) {
-            $domain = $domainData['domain'];
-
-            if (!$domain || $linkUrl === '') {
-                continue;
-            }
-
-            try {
-                // Use the campaign domain specific API method
-                $api->deleteLinkByUrlFromCampaignDomain($domain, $linkUrl);
-
-                Log::info("Link removed from campaign domain: {$domain->domain}", [
-                    'campaign_id' => $campaign->id,
-                    'link_id' => $link->id,
-                    'domain_id' => $domain->id,
-                    'url' => $linkUrl,
-                ]);
-            } catch (\Throwable $e) {
-                Log::warning('RemoveLinkFromCampaignJob: failed to delete link on domain', [
-                    'campaign_id' => $campaign->id,
-                    'link_id' => $link->id,
-                    'domain_id' => $domain->id,
-                    'domain_api_url' => $domain->api_url,
-                    'url' => $linkUrl,
-                    'message' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        // Step 2: Remove the link from campaign chunk payloads and update counts
         $totalProcessedToDecrement = 0;
         $totalSuccessToDecrement = 0;
         $totalFailedToDecrement = 0;
@@ -144,7 +112,6 @@ class RemoveLinkFromCampaignJob implements ShouldQueue, ShouldBeUnique
                     $totalFailedToDecrement++;
                 }
 
-                // Remove the link from payloads
                 array_splice($linksPayload, $index, 1);
                 array_splice($resultsPayload, $index, 1);
 
@@ -157,7 +124,6 @@ class RemoveLinkFromCampaignJob implements ShouldQueue, ShouldBeUnique
             }
         }
 
-        // Update campaign counts
         $campaign->decrement('total_links', 1);
         if ($totalProcessedToDecrement > 0) {
             $campaign->decrement('processed_count', $totalProcessedToDecrement);
@@ -169,8 +135,20 @@ class RemoveLinkFromCampaignJob implements ShouldQueue, ShouldBeUnique
             $campaign->decrement('failed_count', $totalFailedToDecrement);
         }
 
-        // Step 3: Delete the link record
+        $campaign->recalculateCounters();
         $link->delete();
+
+        $domainIds = array_keys($domainsToUpdate);
+        foreach ($domainIds as $campaignDomainId) {
+            RemoveLinkFromCampaignDomainJob::dispatch($campaignId, (int) $campaignDomainId, $linkUrl, $linkId);
+        }
+
+        Log::info('RemoveLinkFromCampaignJob: local_done_dispatched_remotes', [
+            'campaign_id' => $campaignId,
+            'link_id' => $linkId,
+            'url' => $linkUrl,
+            'domain_count' => count($domainIds),
+        ]);
     }
 
     public function failed(?\Throwable $e): void

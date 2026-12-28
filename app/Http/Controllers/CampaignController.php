@@ -495,7 +495,7 @@ class CampaignController extends Controller
         // Dispatch job to remove link from all remote sites
         \App\Jobs\RemoveLinkFromCampaignJob::dispatch($campaign, $link);
 
-        return back()->with('success', 'Link removal queued. The link will be removed from all target domains shortly.');
+        return back()->with('success', 'Link removal queued. It will be removed from this campaign first, then cleaned up on each remote domain. Ensure the queue worker is running (queue: remove_link_from_campaign).');
     }
 
     public function destroyDomain(Campaign $campaign, CampaignDomain $campaignDomain)
