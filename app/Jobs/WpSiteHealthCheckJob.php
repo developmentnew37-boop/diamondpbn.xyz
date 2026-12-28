@@ -88,6 +88,17 @@ class WpSiteHealthCheckJob implements ShouldQueue
             $updates['block_inspect_supported'] = true;
         }
 
+        if (! empty($result['bots_only_field'])) {
+            $botsOnly = (bool) ($result['bots_only'] ?? false);
+            $updates['bots_only'] = $botsOnly;
+            $updates['bots_only_synced_at'] = now();
+            $updates['bots_only_supported'] = true;
+            $updates['bots_only_last_error'] = null;
+            if ($site->bots_only_desired !== null && (bool) $site->bots_only_desired === $botsOnly) {
+                $updates['bots_only_desired'] = null;
+            }
+        }
+
         $site->update($updates);
     }
 

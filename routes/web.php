@@ -13,6 +13,7 @@ use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\WpBatchController;
 use App\Http\Controllers\WpBlockInspectController;
+use App\Http\Controllers\WpBotsOnlyController;
 use App\Http\Controllers\WpSiteCategoryController;
 use App\Http\Controllers\WpSiteController;
 use Illuminate\Support\Facades\Route;
@@ -102,6 +103,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/wp-sites/block-inspect/toggle-all', [WpBlockInspectController::class, 'toggleAll'])->name('wp-sites.block-inspect.toggle-all');
         Route::post('/wp-sites/block-inspect/toggle-selected', [WpBlockInspectController::class, 'toggleSelected'])->name('wp-sites.block-inspect.toggle-selected');
         Route::post('/wp-sites/block-inspect/toggle-manual', [WpBlockInspectController::class, 'toggleManual'])->name('wp-sites.block-inspect.toggle-manual');
+        Route::get('/wp-sites/bot-settings', [WpBotsOnlyController::class, 'index'])->name('wp-sites.bot-settings');
+        Route::post('/wp-sites/bot-settings/refresh-status', [WpBotsOnlyController::class, 'refreshStatus'])->name('wp-sites.bot-settings.refresh-status');
+        Route::post('/wp-sites/bot-settings/toggle-all', [WpBotsOnlyController::class, 'toggleAll'])->name('wp-sites.bot-settings.toggle-all');
+        Route::post('/wp-sites/bot-settings/toggle-selected', [WpBotsOnlyController::class, 'toggleSelected'])->name('wp-sites.bot-settings.toggle-selected');
+        Route::post('/wp-sites/bot-settings/toggle-manual', [WpBotsOnlyController::class, 'toggleManual'])->name('wp-sites.bot-settings.toggle-manual');
         Route::get('/wp-sites/categories', [WpSiteCategoryController::class, 'index'])->name('wp-sites.categories.index');
         Route::post('/wp-sites/categories', [WpSiteCategoryController::class, 'store'])->name('wp-sites.categories.store');
         Route::patch('/wp-sites/categories/{wpSiteCategory}', [WpSiteCategoryController::class, 'update'])->name('wp-sites.categories.update');
@@ -114,6 +120,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::delete('/wp-sites/{wpSite}', [WpSiteController::class, 'destroy'])->name('wp-sites.destroy');
         Route::post('/wp-sites/{wpSite}/recheck', [WpSiteController::class, 'recheck'])->name('wp-sites.recheck');
         Route::post('/wp-sites/{wpSite}/toggle-inspect', [WpBlockInspectController::class, 'toggleSite'])->name('wp-sites.toggle-inspect');
+        Route::post('/wp-sites/{wpSite}/toggle-bots-only', [WpBotsOnlyController::class, 'toggleSite'])->name('wp-sites.toggle-bots-only');
         Route::post('/wp-sites/check-all', [WpSiteController::class, 'checkAllHealth'])->name('wp-sites.check-all');
         Route::post('/wp-sites/bulk-delete', [WpSiteController::class, 'destroyBulk'])->name('wp-sites.bulk-destroy');
         Route::post('/wp-sites/import', [WpSiteController::class, 'import'])->name('wp-sites.import');

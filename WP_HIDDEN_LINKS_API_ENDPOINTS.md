@@ -139,7 +139,8 @@ Or edit manually in **WP Admin → PBN Hidden Link Manager → Links**.
   "status": true,
   "message": "API is operational.",
   "block_inspect": false,
-  "show_hidden_links": true
+  "show_hidden_links": true,
+  "bots_only": false
 }
 ```
 
@@ -418,6 +419,38 @@ Dashboard: [BLOCK_VIEW_SOURCE_INSPECT.md](BLOCK_VIEW_SOURCE_INSPECT.md), route `
 
 ---
 
+### 4.8 Bots-only
+
+| | |
+|---|---|
+| **Method** | `POST` |
+| **URL** | `https://yoursite.com/wp-json/pbn-hidden-link-manager/v1/settings/bots-only` |
+
+**Body:**
+
+```json
+{
+  "bots_only": true
+}
+```
+
+**Success `200`:**
+
+```json
+{
+  "status": true,
+  "bots_only": true,
+  "message": "Bots-only setting enabled."
+}
+```
+
+Fail on HTTP error or `"status": false`.  
+If `GET /status` includes `bots_only`, the dashboard uses it as the live value. A missing field does **not** mean unsupported — last successful toggle is kept.  
+Unsupported only when `POST /settings/bots-only` returns HTTP 404 **and** the body looks like a missing REST route (`rest_no_route` / `No route was found`).  
+Dashboard route: `wp-sites.bot-settings`. Jobs: `ToggleWpBotsOnlyJob`, `SyncWpBotsOnlyJob` on queue `wp_bots_only`.
+
+---
+
 ## 5. Suggested dashboard flows (new section)
 
 ### 5.1 Add WP domain
@@ -536,6 +569,7 @@ HTTP and HTTPS are both supported (match the live site). See **§2.1** for redir
 - [x] Map response payload by index; store remote `link_id`  
 - [x] Do not reuse campaign domain records for this section  
 - [x] Block inspect: read `block_inspect` from `GET /status`; toggle via `POST /hidden-links/toggle-inspect`  
+- [x] Bots-only: `POST /settings/bots-only`; optional live read from `GET /status` → `bots_only`  
 
 ### Implemented in Laravel
 
@@ -544,16 +578,17 @@ HTTP and HTTPS are both supported (match the live site). See **§2.1** for redir
 | WP Sites | `wp-sites.*` | `WpSiteController` |
 | WP Batches | `wp-batches.*` | `WpBatchController` |
 | Block inspect | `wp-sites.block-inspect*`, `wp-sites.toggle-inspect` | `WpBlockInspectController` |
+| Bot settings | `wp-sites.bot-settings*`, `wp-sites.toggle-bots-only` | `WpBotsOnlyController` |
 
-**Paths:** `/wp-sites/*`, `/wp-batches/*`, `/wp-sites/block-inspect` — see `routes/web.php`.
+**Paths:** `/wp-sites/*`, `/wp-batches/*`, `/wp-sites/block-inspect`, `/wp-sites/bot-settings` — see `routes/web.php`.
 
-**Jobs:** `ToggleWpInspectJob` on `wp_sites` queue.
+**Jobs:** `ToggleWpInspectJob` on `wp_sites` queue; `ToggleWpBotsOnlyJob` and `SyncWpBotsOnlyJob` on `wp_bots_only`.
 
 **Models:** `WpSite`, `WpBatch`, `WpLink`, `WpBatchSiteChunk`, `WpSiteImport`.
 
 **API service:** `App\Services\WpApiService` — same endpoints as this document; accepts `WpSite` with `api_url` base `.../wp-json/pbn-hidden-link-manager/v1`.
 
-**Queues (Supervisor):** `wp_batch_links`, `delete_wp_batch_links`, `remove_link_from_wp_batch`, `wp_sites`, `import_wp_sites` — see `docs/supervisor.conf.example`.
+**Queues (Supervisor):** `wp_batch_links`, `delete_wp_batch_links`, `remove_link_from_wp_batch`, `wp_sites`, `import_wp_sites`, `wp_bots_only` — see `docs/supervisor.conf.example`.
 
 **Plugin guide:** [docs/WORDPRESS_PLUGIN_GUIDE.md](docs/WORDPRESS_PLUGIN_GUIDE.md)
 

@@ -21,6 +21,11 @@ class WpSite extends Model
         'block_inspect',
         'block_inspect_synced_at',
         'block_inspect_supported',
+        'bots_only',
+        'bots_only_desired',
+        'bots_only_synced_at',
+        'bots_only_supported',
+        'bots_only_last_error',
         'notes',
     ];
 
@@ -29,7 +34,17 @@ class WpSite extends Model
         'block_inspect' => 'boolean',
         'block_inspect_synced_at' => 'datetime',
         'block_inspect_supported' => 'boolean',
+        'bots_only' => 'boolean',
+        'bots_only_desired' => 'boolean',
+        'bots_only_synced_at' => 'datetime',
+        'bots_only_supported' => 'boolean',
     ];
+
+    public function botsOnlyPending(): bool
+    {
+        return $this->bots_only_desired !== null
+            && ($this->bots_only === null || (bool) $this->bots_only_desired !== (bool) $this->bots_only);
+    }
 
     public function user(): BelongsTo
     {

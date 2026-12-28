@@ -311,7 +311,7 @@ class WpApiService
     }
 
     /**
-     * @return array{ok: bool, error: string|null, block_inspect: bool|null, block_inspect_field: bool, show_hidden_links: bool|null, http_status: int|null}
+     * @return array{ok: bool, error: string|null, block_inspect: bool|null, block_inspect_field: bool, show_hidden_links: bool|null, bots_only: bool|null, bots_only_field: bool, http_status: int|null}
      */
     public function fetchStatus(WpSite $site): array
     {
@@ -367,8 +367,33 @@ class WpApiService
     }
 
     /**
+     * @return array<string, mixed>
+     */
+    public function setBotsOnly(WpSite $site, bool $botsOnly): array
+    {
+        return $this->callWithApiUrlFallback($site->api_url, function (string $apiBase) use ($site, $botsOnly) {
+            $url = rtrim($apiBase, '/').'/settings/bots-only';
+            $this->assertSafeApiUrl($apiBase);
+            $response = $this->http()
+                ->withHeaders($this->authHeaders($site))
+                ->post($url, ['bots_only' => $botsOnly]);
+
+            if ($response->failed()) {
+                throw new \RuntimeException('API Error '.$response->status().': '.$this->truncateResponseBody($response->body()));
+            }
+
+            $json = $response->json() ?? [];
+            if (array_key_exists('status', $json) && $json['status'] === false) {
+                throw new \RuntimeException((string) ($json['message'] ?? 'Bots-only update failed.'));
+            }
+
+            return is_array($json) ? $json : [];
+        });
+    }
+
+    /**
      * @param  array<string, string>  $query
-     * @return array{ok: bool, error: string|null, block_inspect: bool|null, block_inspect_field: bool, show_hidden_links: bool|null, http_status: int|null}
+     * @return array{ok: bool, error: string|null, block_inspect: bool|null, block_inspect_field: bool, show_hidden_links: bool|null, bots_only: bool|null, bots_only_field: bool, http_status: int|null}
      */
     private function fetchStatusFromUrl(string $apiUrl, string $apiKey, array $query = []): array
     {
@@ -395,6 +420,8 @@ class WpApiService
                     $blockInspect = null;
                     $blockInspectField = false;
                     $showHiddenLinks = null;
+                    $botsOnly = null;
+                    $botsOnlyField = false;
                     if (is_array($decoded)) {
                         if (array_key_exists('block_inspect', $decoded)) {
                             $blockInspectField = true;
@@ -402,6 +429,10 @@ class WpApiService
                         }
                         if (array_key_exists('show_hidden_links', $decoded)) {
                             $showHiddenLinks = (bool) $decoded['show_hidden_links'];
+                        }
+                        if (array_key_exists('bots_only', $decoded)) {
+                            $botsOnlyField = true;
+                            $botsOnly = (bool) $decoded['bots_only'];
                         }
                     }
 
@@ -411,6 +442,8 @@ class WpApiService
                         'block_inspect' => $blockInspect,
                         'block_inspect_field' => $blockInspectField,
                         'show_hidden_links' => $showHiddenLinks,
+                        'bots_only' => $botsOnly,
+                        'bots_only_field' => $botsOnlyField,
                         'http_status' => $response->status(),
                     ];
                 }
@@ -429,52 +462,41 @@ class WpApiService
                     $error = 'Invalid or missing API key. Set the site API key in Edit.';
                 }
 
-                return [
-                    'ok' => false,
-                    'error' => $error,
-                    'block_inspect' => null,
-                    'block_inspect_field' => false,
-                    'show_hidden_links' => null,
-                    'http_status' => $status,
-                ];
+                return $this->failedStatusResult($error, $status);
             } catch (\Illuminate\Http\Client\ConnectionException $e) {
                 $error = 'Connection failed: '.$e->getMessage();
                 if ($index < count($candidates) - 1 && ApiUrlHelper::shouldTryNextUrlAfterFailure($e)) {
                     continue;
                 }
 
-                return [
-                    'ok' => false,
-                    'error' => $error,
-                    'block_inspect' => null,
-                    'block_inspect_field' => false,
-                    'show_hidden_links' => null,
-                    'http_status' => null,
-                ];
+                return $this->failedStatusResult($error, null);
             } catch (\Exception $e) {
                 $error = $e->getMessage();
                 if ($index < count($candidates) - 1 && ApiUrlHelper::shouldTryNextUrlAfterFailure($e)) {
                     continue;
                 }
 
-                return [
-                    'ok' => false,
-                    'error' => $error,
-                    'block_inspect' => null,
-                    'block_inspect_field' => false,
-                    'show_hidden_links' => null,
-                    'http_status' => null,
-                ];
+                return $this->failedStatusResult($error, null);
             }
         }
 
+        return $this->failedStatusResult('Health check failed for all API URL variants.', null);
+    }
+
+    /**
+     * @return array{ok: bool, error: string|null, block_inspect: bool|null, block_inspect_field: bool, show_hidden_links: bool|null, bots_only: bool|null, bots_only_field: bool, http_status: int|null}
+     */
+    private function failedStatusResult(string $error, ?int $httpStatus): array
+    {
         return [
             'ok' => false,
-            'error' => 'Health check failed for all API URL variants.',
+            'error' => $error,
             'block_inspect' => null,
             'block_inspect_field' => false,
             'show_hidden_links' => null,
-            'http_status' => null,
+            'bots_only' => null,
+            'bots_only_field' => false,
+            'http_status' => $httpStatus,
         ];
     }
 }

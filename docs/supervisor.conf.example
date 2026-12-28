@@ -16,6 +16,7 @@
 ;   WP delete:       delete_wp_batch_links
 ;   WP remove link:  remove_link_from_wp_batch
 ;   WP sites:        import_wp_sites, wp_sites
+;   WP bots-only:    wp_bots_only
 
 ; ---------------------------------------------------------------------------
 ; Publish: batch + campaign link chunks (HTTP to PBN sites, ~120s per job)
@@ -204,5 +205,23 @@ autorestart=true
 stopwaitsecs=1300
 redirect_stderr=true
 stdout_logfile=/var/www/hidden-links-management/storage/logs/worker-wp-sites.log
+stopasgroup=true
+killasgroup=true
+
+; ---------------------------------------------------------------------------
+; WP Bot Settings: bots_only ON/OFF and optional GET /status sync
+; Jobs: ToggleWpBotsOnlyJob, SyncWpBotsOnlyJob
+; ---------------------------------------------------------------------------
+[program:hidden-links-wp-bots-only]
+process_name=%(program_name)s
+command=php /var/www/hidden-links-management/artisan queue:work database --queue=wp_bots_only --sleep=3 --tries=3 --timeout=60 --max-time=3600
+directory=/var/www/hidden-links-management
+user=www-data
+numprocs=2
+autostart=true
+autorestart=true
+stopwaitsecs=70
+redirect_stderr=true
+stdout_logfile=/var/www/hidden-links-management/storage/logs/worker-wp-bots-only.log
 stopasgroup=true
 killasgroup=true
